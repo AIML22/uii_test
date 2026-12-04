@@ -1,0 +1,32 @@
+name: Hat workshop dev CI
+on:
+  push:
+    branches: [feature/hat-workshop-ai-dev]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: 'requirements*.txt'
+      - name: Install deployment and test dependencies
+        run: python -m pip install -r requirements-dev.txt && python -m pip check
+      - name: Check build and ASGI startup
+        run: |
+          python -m compileall -q app main.py
+          DATABASE_URL="sqlite+aiosqlite:///$RUNNER_TEMP/smoke.db" python - <<'PY'
+          from fastapi.testclient import TestClient
+          from main import app
+
+          with TestClient(app) as client:
+              assert client.get('/healthz').json()['status'] == 'ok'
+          PY
+      - name: Run automated tests
+        run: python -m pytest -q
