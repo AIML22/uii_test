@@ -15,11 +15,13 @@ VARIABLES = {'@услуги', '@режим', '@контакты', '@адрес',
              '@шапка_надпись', '@шапка_фраза', '@слева_заголовок', '@слева_описание',
              '@слева_примечание', '@низ_страницы', '@приветствие'}
 LLM_ACCESS_NOTICE = 'Для более подробного ответа требуется доступ к LLM через API-ключ.'
-TOKEN = re.compile(r'(?<![\w@])@[\w]+')
+MASTER_TOKEN = re.compile(r'(?<![\w@])@master-[1-9][0-9]*(?![\w-])')
+TOKEN = re.compile(r'(?<![\w@])(?:@master-[1-9][0-9]*(?![\w-])|@[\w]+)')
 
 
 def validate_template(template):
     unknown = {token for token in TOKEN.findall(template) if token not in VARIABLES
+               and not MASTER_TOKEN.fullmatch(token)
                and not re.fullmatch(r'@(вопрос|ответ)_([1-9][0-9]?|100)', token)}
     if unknown:
         raise ValueError('Неизвестные переменные: ' + ', '.join(sorted(unknown)))
@@ -46,6 +48,7 @@ def render_answer(template, business, *, llm_fallback=False):
     for i, q in enumerate(questions, 1):
         values[f'@вопрос_{i}'] = q['question']
         values[f'@ответ_{i}'] = q['answer']
+    values.update(business.get('master_variables', {}))
     rendered = TOKEN.sub(lambda match: values.get(match.group(), match.group()), template)
     return rendered.strip() if '@LLM' in TOKEN.findall(template) else rendered
 

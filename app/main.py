@@ -11,6 +11,7 @@ from fastapi import FastAPI, Request, HTTPException
 from fastapi.exceptions import RequestValidationError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from .voice import register_voice
+from .masters import active_masters, master_variables, register_masters, seed_masters
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
@@ -19,9 +20,9 @@ from sqlalchemy import select, text as sql_text
 from sqlalchemy.exc import SQLAlchemyError
 from .i18n import LANGUAGE, CATALOGS, language, tr
 from .config import Settings, ROOT
-from .db import database_url, Database, Conversation, Message, UserConversation, UserDialog, ApplicationConfig
+from .db import database_url, Database, Conversation, Message, UserConversation, UserDialog, ApplicationConfig, MasterDialog
 from .llm import LLM
-from .knowledge import seed_knowledge, question_list, ExactAnswerMatcher, LLM_ACCESS_NOTICE
+from .knowledge import MASTER_TOKEN, TOKEN, seed_knowledge, question_list, ExactAnswerMatcher, LLM_ACCESS_NOTICE
 from .auth import current_user, token_hash
 from .dialogs import migrate_legacy_dialogs, expire_dialogs
 from .management import register_management, bootstrap_demo_user, business_config
@@ -90,6 +91,7 @@ def create_app(settings: Settings | None = None, llm=None):
             async with db.startup_lock():
                 await db.initialize()
                 await seed_knowledge(db, business)
+                await seed_masters(db)
                 await bootstrap_demo_user(db, settings)
                 await migrate_legacy_dialogs(db)
             cleanup = asyncio.create_task(expire_credentials())
@@ -169,6 +171,7 @@ def create_app(settings: Settings | None = None, llm=None):
         return (link is not None and link.user_id == user.id) if user and user.id else link is None
 
     register_management(app, db, settings, credentials, same_origin, business)
+    register_masters(app, db, settings, same_origin)
 
     @app.get('/api/llm-status')
     async def llm_status(request: Request):
@@ -301,8 +304,7 @@ def create_app(settings: Settings | None = None, llm=None):
                             {'role': 'user', 'content': encoded}]})
                 response.raise_for_status()
                 translated = json.loads(response.json()['choices'][0]['message']['content'].replace(item.api_key, '[key hidden]'))
-            import re
-            variables = lambda value: sorted(re.findall(r'@[\w]+', json.dumps(value, ensure_ascii=False)))
+            variables = lambda value: sorted(TOKEN.findall(json.dumps(value, ensure_ascii=False)))
             if variables(translated) != variables(content):
                 raise ValueError('Variables changed')
             from .management import BusinessInput
@@ -320,7 +322,7 @@ def create_app(settings: Settings | None = None, llm=None):
     templates = Jinja2Templates(directory=str(ROOT / 'app/templates'))
     templates.env.globals['asset_versions'] = {
         name: sha256((ROOT / 'app/static' / name).read_bytes()).hexdigest()[:12]
-        for name in ('style.css', 'locale.js', 'chat.js', 'account.js', 'voice.js')
+        for name in ('style.css', 'locale.js', 'chat.js', 'account.js', 'voice.js', 'masters.js')
     }
     app.mount('/static', StaticFiles(directory=str(ROOT / 'app/static')), name='static')
 
@@ -360,6 +362,17 @@ def create_app(settings: Settings | None = None, llm=None):
                     session.add(UserConversation(conversation_id=cid, user_id=user.id))
                 await session.commit()
             current_business = await business_config(session, business)
+            variables = master_variables(await active_masters(session))
+            expand = lambda value: MASTER_TOKEN.sub(lambda match: variables.get(match.group(), match.group()), value)
+            for field in ('name', 'hours', 'contacts', 'address'):
+                current_business[field] = expand(current_business[field])
+            current_business['interface_texts'] = {
+                field: expand(value) for field, value in current_business['interface_texts'].items()
+            }
+            current_business['services'] = [
+                {**service, 'name': expand(service['name']), 'price': expand(service['price'])}
+                for service in current_business['services']
+            ]
             questions = await question_list(session)
             messages = (await session.scalars(select(Message).where(Message.conversation_id == cid).order_by(Message.id))).all()
         response = templates.TemplateResponse(request=request, name='index.html', context={
@@ -368,7 +381,9 @@ def create_app(settings: Settings | None = None, llm=None):
             'demo_mode': settings.demo_mode, 'default_login': settings.user_login if settings.demo_mode else '',
             'default_password': settings.user_password if settings.demo_mode else '',
             'password_min_length': 8 if settings.demo_mode else 12, 'questions': questions,
-            'can_manage_llm': bool(user and user.role in {'admin', 'auditor'})})
+            'can_manage_llm': bool(user and user.role in {'admin', 'auditor'}),
+            'can_use_workshop_dialogs': bool(user), 'can_manage_masters': bool(user and user.role == 'admin'),
+            'can_start_workshop_dialogs': bool(user and user.id)})
         response.set_cookie('conversation', cid, httponly=True, samesite='strict', max_age=604800, secure=settings.cookie_secure)
         if request.cookies.get('auth_session') and not user:
             response.delete_cookie('auth_session', secure=settings.cookie_secure)
@@ -395,6 +410,9 @@ def create_app(settings: Settings | None = None, llm=None):
             if not await owns_conversation(session, cid, user):
                 raise HTTPException(403, 'Этот разговор принадлежит другому пользователю')
             current_business = await business_config(session, business)
+            if await session.get(MasterDialog, cid):
+                raise HTTPException(403, 'Откройте переписку с мастером')
+            current_business['master_variables'] = master_variables(await active_masters(session))
             current_business['questions'] = await question_list(session, include_answers=True)
             # Compare the original text literally; no case/space/punctuation normalization.
             match = await answer_matcher.match(session, payload.message, current_business)

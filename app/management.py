@@ -8,14 +8,14 @@ from typing import Literal
 from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, SecretStr, field_validator
-from sqlalchemy import select, func, delete
+from sqlalchemy import update, select, func, delete
 from sqlalchemy.exc import IntegrityError
 from .i18n import LANGUAGE
 from .presentation import DEFAULT_INTERFACE_TEXTS
 from .business import load_business, DEFAULT_SYSTEM_PROMPT
 from .dialogs import end_dialog, dialog_list, new_dialog, expire_dialogs
 from .knowledge import question_list, replace_questions, validate_template
-from .db import User, AuthSession, ApplicationConfig, UserConversation, Conversation, Message, BootstrapAccount, UserDialog
+from .db import User, AuthSession, ApplicationConfig, UserConversation, Conversation, Message, BootstrapAccount, UserDialog, MasterDialog, WorkshopMaster
 from .auth import (current_user, hash_password, verify_password, user_data,
                    issue_session, revoke_sessions, token_hash, emergency_admin, user_view)
 
@@ -361,10 +361,13 @@ def register_management(app, db, settings, credentials, same_origin, fallback):
             # Child rows are removed in FK order, in one transaction on both DBs.
             cids = (await session.scalars(select(UserConversation.conversation_id).where(UserConversation.user_id == user_id))).all()
             if cids:
+                await session.execute(delete(MasterDialog).where(MasterDialog.conversation_id.in_(cids)))
                 await session.execute(delete(UserDialog).where(UserDialog.user_id == user_id))
                 await session.execute(delete(Message).where(Message.conversation_id.in_(cids)))
                 await session.execute(delete(UserConversation).where(UserConversation.user_id == user_id))
                 await session.execute(delete(Conversation).where(Conversation.id.in_(cids)))
+            await session.execute(update(MasterDialog).where(MasterDialog.account_id == user_id).values(account_id=None))
+            await session.execute(update(WorkshopMaster).where(WorkshopMaster.account_id == user_id).values(account_id=None))
             await revoke_sessions(session, user_id)
             await session.delete(target)
             await session.commit()
