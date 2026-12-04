@@ -28,7 +28,7 @@ def test_default_master_directory(tmp_path):
         admin = admin_client(app)
         masters = admin.get('/api/masters').json()
         assert [(m['name'], m['tag']) for m in masters] == [
-            ('мастер-1', '@master-1'), ('мастер-3', '@master-3'),
+            ('мастер-1', '@master-1'), ('мастер-2', '@master-2'),
         ]
         assert 'master-directory' in admin.get('/').text
 
