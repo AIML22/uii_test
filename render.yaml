@@ -1,0 +1,30 @@
+services:
+  - type: web
+    name: hat-workshop-ai-render
+    runtime: python
+    plan: free
+    repo: https://github.com/AIML22/uii_test
+    branch: feature/hat-workshop-ai-render
+    autoDeployTrigger: commit
+    buildCommand: python -m pip install -r requirements-render.txt
+    startCommand: python -m uvicorn main:app --workers 1 --host 0.0.0.0 --port $PORT
+    healthCheckPath: /healthz
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.12
+      - key: DEMO_MODE
+        value: "false"
+      - key: PASSWORD_RESET_MODE
+        value: random
+      - key: LLM_MODE
+        value: session
+      - key: COOKIE_SECURE
+        value: "true"
+      - key: BUSINESS_FILE
+        value: business.json
+      - key: DATABASE_URL
+        sync: false
+      - key: ADMIN_LOGIN
+        value: bootstrap-admin
+      - key: ADMIN_PASSWORD
+        sync: false
