@@ -18,3 +18,9 @@ header{position:relative;padding-right:48px}.settings-button{position:fixed;righ
 #dialog-history{padding:12px 24px;border-bottom:1px solid #d5d8cd;font-size:13px}#dialog-history-list{display:flex;flex-direction:column;gap:6px;margin:10px 0}#dialog-history-text{white-space:pre-wrap;overflow-wrap:anywhere;max-height:250px;overflow:auto;font:inherit}
 
 .language-control{position:fixed;right:82px;top:16px;z-index:20;background:var(--paper);padding:5px 8px;border-radius:6px}.language-control label{display:inline;margin-right:6px}.language-control select{padding:5px}.speak-message{padding:4px 9px;font-size:12px;margin-top:6px;background:#e6eadf;color:var(--ink)}#voice-status{font-size:13px;color:#8b4429}#stop-speech{padding:6px 12px}@media(max-width:760px){.language-control label{display:none}.composer{flex-wrap:wrap}}
+
+#workshop-threads { display: grid; gap: .35rem; margin-block: .75rem; max-height: 12rem; overflow: auto; }
+#workshop-threads button { text-align: start; overflow-wrap: anywhere; }
+#workshop-transcript { max-height: min(40vh, 24rem); overflow: auto; }
+#workshop-transcript .message { overflow-wrap: anywhere; }
+#new-workshop-dialog, .dialog-actions:has(> #new-workshop-dialog) { flex-wrap: wrap; align-items: center; }

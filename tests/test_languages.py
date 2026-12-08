@@ -29,7 +29,7 @@ def admin(client):
 
 def test_locale_files_cover_literal_ui_and_english_page(tmp_path):
     mapping = CATALOGS['en']['messages']
-    for relative in ['templates/index.html', 'static/chat.js', 'static/account.js', 'static/voice.js']:
+    for relative in ['templates/index.html', 'static/chat.js', 'static/account.js', 'static/voice.js', 'static/masters.js']:
         source = (ROOT / 'app' / relative).read_text()
         for match in re.finditer(r'''(?:tr|t)\(("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')\)''', source):
             value = ast.literal_eval(match[1])

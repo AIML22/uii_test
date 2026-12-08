@@ -2,11 +2,13 @@
 import time
 from uuid import uuid4
 from sqlalchemy import select, delete
-from .db import User, UserDialog, Conversation, UserConversation, Message, AuthSession
+from .db import User, UserDialog, Conversation, UserConversation, Message, AuthSession, MasterDialog
 
 
 async def prune_dialogs(session, user_id):
-    old = (await session.scalars(select(UserDialog).where(UserDialog.user_id == user_id)
+    old = (await session.scalars(select(UserDialog).where(UserDialog.user_id == user_id,
+                                       ~select(MasterDialog.conversation_id).where(
+                                           MasterDialog.conversation_id == UserDialog.conversation_id).exists())
                                 .order_by(UserDialog.id.desc()).offset(10))).all()
     for dialog in old:
         # Retention includes transcript and auth tokens of discarded sessions.
@@ -54,7 +56,9 @@ async def expire_dialogs(session, timeout_seconds, user_id=None):
 
 
 async def dialog_list(session, user_id):
-    rows = (await session.scalars(select(UserDialog).where(UserDialog.user_id == user_id)
+    rows = (await session.scalars(select(UserDialog).where(UserDialog.user_id == user_id,
+                                        ~select(MasterDialog.conversation_id).where(
+                                            MasterDialog.conversation_id == UserDialog.conversation_id).exists())
                                  .order_by(UserDialog.id.desc()).limit(10))).all()
     return [{'id': d.id, 'conversation_id': d.conversation_id, 'context': d.context,
              'started_at': d.started_at, 'last_activity': d.last_activity, 'ended_at': d.ended_at}

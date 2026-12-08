@@ -142,3 +142,21 @@ class ExactQuestion(Base):
     chunk_id: Mapped[int] = mapped_column(ForeignKey('knowledge_chunks.id'))
     position: Mapped[int]
     __table_args__ = (UniqueConstraint('language', 'question'),)
+
+
+class WorkshopMaster(Base):
+    __tablename__ = 'workshop_masters'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(200))
+    info: Mapped[str] = mapped_column(String(1000), default='')
+    account_id: Mapped[int | None] = mapped_column(ForeignKey('users.id'), index=True)
+    active: Mapped[bool] = mapped_column(default=True)
+
+
+class MasterDialog(Base):
+    __tablename__ = 'master_dialogs'
+    conversation_id: Mapped[str] = mapped_column(ForeignKey('conversations.id'), primary_key=True)
+    master_id: Mapped[int] = mapped_column(ForeignKey('workshop_masters.id'), index=True)
+    account_id: Mapped[int | None] = mapped_column(ForeignKey('users.id'), index=True)
+    was_assigned: Mapped[bool]
+    updated_at: Mapped[float]
