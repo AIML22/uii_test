@@ -1,7 +1,7 @@
 // UI restrictions are mirrored by server-side role checks on every endpoint.
 let appUser = null;
 let selectedUser = null;
-const roles = {client: t('Клиент'), admin: t('Администратор'), auditor: t('Аудитор')};
+const roles = {client: t('Клиент'), admin: t('Администратор'), auditor: t('Аудитор'), master: t('Мастер')};
 const el = id => document.getElementById(id);
 function notice(text) { el('notice-text').textContent = text; el('notice-dialog').showModal(); }
 async function api(path, method = 'GET', body) {

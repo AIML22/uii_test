@@ -32,7 +32,7 @@ class PasswordInput(BaseModel):
 
 class UserInput(BaseModel):
     # Login is deliberately absent: identities cannot be renamed.
-    role: Literal['client', 'admin', 'auditor']
+    role: Literal['client', 'admin', 'auditor', 'master']
     comment: str = Field(max_length=2000)
     context: str | None = Field(default=None, max_length=6000)
     context_dialog_id: int | None = Field(default=None, gt=0)
@@ -199,7 +199,7 @@ def register_management(app, db, settings, credentials, same_origin, fallback):
         async with db.sessions() as session:
             user = await current_user(request, session, required=True)
             dialog = await session.scalar(select(UserDialog).where(UserDialog.conversation_id == conversation_id, UserDialog.user_id == user.id))
-            if not dialog:
+            if not dialog or (user.role == 'master' and await session.get(MasterDialog, conversation_id)):
                 raise HTTPException(404, 'Диалог не найден')
             rows = (await session.scalars(select(Message).where(Message.conversation_id == conversation_id).order_by(Message.id))).all()
             return {'context': dialog.context, 'messages': [{'role': m.role, 'content': m.content} for m in rows]}

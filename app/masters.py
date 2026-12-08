@@ -4,14 +4,17 @@ from typing import Literal
 
 from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field
-from sqlalchemy import func, select, update
+from pydantic import BaseModel, Field, model_validator
+from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.orm import aliased
 
 from .auth import current_user, token_hash
 from .db import MasterDialog, Message, User, UserDialog, WorkshopMaster
 from .dialogs import new_dialog
 from .i18n import tr
+
+
+DEFAULT_MASTERS = {1: 'мастер-1', 2: 'мастер-2'}
 
 
 class MasterInput(BaseModel):
@@ -22,6 +25,13 @@ class MasterInput(BaseModel):
 
 class DialogInput(BaseModel):
     master_id: int | None = Field(default=None, gt=0)
+    master_user_id: int | None = Field(default=None, gt=0)
+
+    @model_validator(mode='after')
+    def one_recipient(self):
+        if self.master_id is not None and self.master_user_id is not None:
+            raise ValueError('Choose one recipient')
+        return self
 
 
 class MessageInput(BaseModel):
@@ -31,7 +41,7 @@ class MessageInput(BaseModel):
 async def seed_masters(db):
     async with db.sessions() as session:
         if not await session.scalar(select(WorkshopMaster.id).limit(1)):
-            session.add_all([WorkshopMaster(name='мастер-1'), WorkshopMaster(name='мастер-2')])
+            session.add_all([WorkshopMaster(name=name) for name in DEFAULT_MASTERS.values()])
             await session.commit()
 
 
@@ -43,6 +53,42 @@ async def active_masters(session):
     return (await session.scalars(
         select(WorkshopMaster).where(WorkshopMaster.active.is_(True)).order_by(WorkshopMaster.id)
     )).all()
+
+
+def master_choices(accounts):
+    return [{'value': f'user-{account.id}', 'name': account.login} for account in accounts]
+
+
+def default_choices():
+    return [{'value': str(id_), 'name': tr(name)} for id_, name in DEFAULT_MASTERS.items()]
+
+
+def visible_dialogs(query, viewer):
+    if viewer.role == 'admin':
+        return query
+    if viewer.role == 'master':
+        return query.where(or_(
+            and_(UserDialog.user_id == viewer.id, MasterDialog.conversation_id.is_(None)),
+            and_(MasterDialog.account_id == viewer.id, User.role == 'client',
+                 MasterDialog.master_id.not_in(DEFAULT_MASTERS)),
+        ))
+    return query.where(UserDialog.user_id == viewer.id)
+
+
+def dialog_name(link, master, account_login):
+    if not link:
+        return 'LLM'
+    if link.master_id in DEFAULT_MASTERS:
+        return tr(DEFAULT_MASTERS[link.master_id])
+    return account_login or master_name(master)
+
+
+def can_reply(viewer, dialog, link):
+    if not link:
+        return False
+    if link.master_id in DEFAULT_MASTERS:
+        return viewer.role == 'admin' or viewer.id == dialog.user_id
+    return viewer.id == dialog.user_id or (viewer.role == 'master' and viewer.id == link.account_id)
 
 
 def master_variables(masters):
@@ -80,8 +126,8 @@ def register_masters(app, db, settings, same_origin):
                 raise HTTPException(422, 'Укажите имя мастера')
             login = payload.account_login.strip().lower()
             account = await session.scalar(select(User).where(User.login == login)) if login else None
-            if login and (not account or account.role != 'client'):
-                raise HTTPException(422, 'Укажите логин зарегистрированного клиента для учётной записи мастера')
+            if login and (not account or account.role != 'master'):
+                raise HTTPException(422, 'Укажите логин пользователя с ролью мастера')
             master = await session.get(WorkshopMaster, master_id, with_for_update=True) if master_id else WorkshopMaster()
             if not master or (master_id and not master.active):
                 raise HTTPException(404, 'Мастер не найден')
@@ -89,7 +135,7 @@ def register_masters(app, db, settings, same_origin):
             master.account_id = account.id if account else None
             session.add(master)
             await session.flush()
-            if account:
+            if account and master.id not in DEFAULT_MASTERS:
                 # Assign waiting conversations once. Existing assignments stay with their original recipient.
                 await session.execute(update(MasterDialog).where(
                     MasterDialog.master_id == master.id, MasterDialog.was_assigned.is_(False)
@@ -109,6 +155,28 @@ def register_masters(app, db, settings, same_origin):
             await session.commit()
             return {'ok': True}
 
+    @app.get('/api/workshop-recipients')
+    async def recipients(request: Request):
+        async with db.sessions() as session:
+            viewer = await current_user(request, session, required=True)
+            if viewer.role == 'master':
+                rows = (await session.execute(
+                    select(User.id, User.login).join(UserDialog, User.id == UserDialog.user_id)
+                    .join(MasterDialog, MasterDialog.conversation_id == UserDialog.conversation_id)
+                    .where(User.role == 'client', MasterDialog.account_id == viewer.id,
+                           MasterDialog.master_id.not_in(DEFAULT_MASTERS))
+                    .distinct().order_by(User.login)
+                )).all()
+                choices = [{'value': f'client-{id_}', 'name': login} for id_, login in rows]
+                return {'start': [], 'filter': choices}
+
+            accounts = (await session.scalars(select(User).where(User.role == 'master').order_by(User.login))).all()
+            choices = master_choices(accounts)
+            if viewer.role == 'admin':
+                return {'start': [], 'filter': choices + default_choices()}
+            choices = (choices or default_choices()) if viewer.role == 'client' else []
+            return {'start': choices, 'filter': choices}
+
     @app.post('/api/workshop-dialogs', status_code=201)
     async def start_dialog(payload: DialogInput, request: Request):
         same_origin(request)
@@ -118,15 +186,32 @@ def register_masters(app, db, settings, same_origin):
                 raise HTTPException(403, 'Необходимо войти в постоянную учётную запись')
             # Serialize dialog creation for this account on PostgreSQL.
             await session.get(User, user.id, with_for_update=True)
-            if payload.master_id is not None:
-                master = await session.get(WorkshopMaster, payload.master_id, with_for_update=True)
-                if not master or not master.active:
-                    raise HTTPException(404, 'Мастер не найден')
-                if master.account_id == user.id:
-                    raise HTTPException(422, 'Выберите другого мастера')
+            human = payload.master_id is not None or payload.master_user_id is not None
+            if human:
+                if user.role != 'client':
+                    raise HTTPException(403, 'Новый диалог с мастером может начать клиент')
+                if payload.master_user_id is not None:
+                    account = await session.get(User, payload.master_user_id, with_for_update=True)
+                    if not account or account.role != 'master':
+                        raise HTTPException(404, 'Мастер не найден')
+                    master = await session.scalar(select(WorkshopMaster).where(
+                        WorkshopMaster.account_id == account.id, WorkshopMaster.active.is_(True),
+                        WorkshopMaster.id.not_in(DEFAULT_MASTERS)
+                    ).order_by(WorkshopMaster.id).limit(1))
+                    if master is None:
+                        master = WorkshopMaster(name=account.login, account_id=account.id)
+                        session.add(master)
+                        await session.flush()
+                    account_id = account.id
+                else:
+                    if (payload.master_id not in DEFAULT_MASTERS
+                            or await session.scalar(select(User.id).where(User.role == 'master').limit(1))):
+                        raise HTTPException(404, 'Мастер не найден')
+                    master = await session.get(WorkshopMaster, payload.master_id)
+                    account_id = None
                 dialog = await new_dialog(session, user, ended=True)
                 session.add(MasterDialog(conversation_id=dialog.conversation_id, master_id=master.id,
-                                         account_id=master.account_id, was_assigned=master.account_id is not None,
+                                         account_id=account_id, was_assigned=account_id is not None,
                                          updated_at=time.time()))
             else:
                 digest = token_hash(request.cookies['auth_session'])
@@ -138,70 +223,76 @@ def register_masters(app, db, settings, same_origin):
                 dialog = await new_dialog(session, user, token_hash=digest)
             await session.commit()
             response = JSONResponse({'conversation_id': dialog.conversation_id}, status_code=201)
-            if payload.master_id is None:
+            if not human:
                 response.set_cookie('conversation', dialog.conversation_id, httponly=True,
                                     samesite='strict', secure=settings.cookie_secure)
             return response
 
+    assigned_account = aliased(User)
+    dialog_query = (select(UserDialog, MasterDialog, WorkshopMaster, User.login, assigned_account.login)
+                    .join(User, User.id == UserDialog.user_id)
+                    .outerjoin(MasterDialog, MasterDialog.conversation_id == UserDialog.conversation_id)
+                    .outerjoin(WorkshopMaster, WorkshopMaster.id == MasterDialog.master_id)
+                    .outerjoin(assigned_account, assigned_account.id == MasterDialog.account_id))
+
     @app.get('/api/workshop-dialogs')
     async def list_dialogs(request: Request, recipient: str = 'all', offset: int = 0):
         async with db.sessions() as session:
-            user = await current_user(request, session, required=True)
-            owner = aliased(User)
-            query = (select(UserDialog, MasterDialog, WorkshopMaster, owner.login)
-                     .join(owner, owner.id == UserDialog.user_id)
-                     .outerjoin(MasterDialog, MasterDialog.conversation_id == UserDialog.conversation_id)
-                     .outerjoin(WorkshopMaster, WorkshopMaster.id == MasterDialog.master_id))
-            if user.role != 'admin':
-                query = query.where(MasterDialog.conversation_id.is_not(None),
-                                    (UserDialog.user_id == user.id) | (MasterDialog.account_id == user.id))
+            viewer = await current_user(request, session, required=True)
+            query = visible_dialogs(dialog_query, viewer)
             if recipient == 'llm':
                 query = query.where(MasterDialog.conversation_id.is_(None))
             elif recipient != 'all':
-                if not recipient.isascii() or not recipient.isdigit() or len(recipient) > 9:
+                kind, separator, number = recipient.partition('-')
+                number = number if separator else kind
+                if not number.isascii() or not number.isdigit() or len(number) > 9:
                     raise HTTPException(422, 'Укажите получателя диалога')
-                query = query.where(MasterDialog.master_id == int(recipient))
-            rows = (await session.execute(query.order_by(func.coalesce(MasterDialog.updated_at, UserDialog.last_activity).desc(),
-                                         UserDialog.id.desc()).offset(max(0, offset)).limit(50))).all()
+                id_ = int(number)
+                if separator and kind == 'client' and viewer.role == 'master':
+                    query = query.where(UserDialog.user_id == id_, MasterDialog.conversation_id.is_not(None))
+                elif separator and kind == 'user' and viewer.role != 'master':
+                    query = query.where(MasterDialog.account_id == id_, MasterDialog.master_id.not_in(DEFAULT_MASTERS))
+                elif not separator and viewer.role != 'master':
+                    query = query.where(MasterDialog.master_id == id_)
+                else:
+                    raise HTTPException(422, 'Укажите получателя диалога')
+            rows = (await session.execute(query.order_by(
+                func.coalesce(MasterDialog.updated_at, UserDialog.last_activity).desc(), UserDialog.id.desc()
+            ).offset(max(0, offset)).limit(50))).all()
             return [{'conversation_id': dialog.conversation_id, 'client': login,
-                     'master_name': master_name(master) if master else 'LLM',
-                     'assigned': bool(link and link.account_id), 'started_at': dialog.started_at,
-                     'can_write': bool(link and user.id in (dialog.user_id, link.account_id))}
-                    for dialog, link, master, login in rows]
+                     'master_name': dialog_name(link, master, account_login),
+                     'started_at': dialog.started_at}
+                    for dialog, link, master, login, account_login in rows]
 
     async def dialog_access(session, request, cid):
-        user = await current_user(request, session, required=True)
-        dialog, link, master = (await session.execute(
-            select(UserDialog, MasterDialog, WorkshopMaster)
-            .outerjoin(MasterDialog, MasterDialog.conversation_id == UserDialog.conversation_id)
-            .outerjoin(WorkshopMaster, WorkshopMaster.id == MasterDialog.master_id)
-            .where(UserDialog.conversation_id == cid)
-        )).one_or_none() or (None, None, None)
-        participant = bool(link and user.id in (dialog.user_id, link.account_id))
-        if not dialog or (not participant and user.role != 'admin'):
+        viewer = await current_user(request, session, required=True)
+        row = (await session.execute(visible_dialogs(dialog_query, viewer)
+                                     .where(UserDialog.conversation_id == cid))).one_or_none()
+        if row is None:
             raise HTTPException(404, 'Диалог не найден')
-        return user, dialog, link, master, participant
+        return viewer, row
 
     @app.get('/api/workshop-dialogs/{cid}')
     async def transcript(cid: str, request: Request):
         async with db.sessions() as session:
-            user, dialog, link, master, participant = await dialog_access(session, request, cid)
+            viewer, (dialog, link, master, login, account_login) = await dialog_access(session, request, cid)
             rows = (await session.scalars(select(Message).where(Message.conversation_id == cid)
                                           .order_by(Message.id))).all()
-            return {'master_name': master_name(master) if master else 'LLM', 'assigned': bool(link and link.account_id),
-                    'is_master': bool(link), 'can_write': participant, 'messages': [{'role': m.role, 'content': m.content} for m in rows]}
+            return {'master_name': dialog_name(link, master, account_login), 'client': login,
+                    'can_write': can_reply(viewer, dialog, link),
+                    'messages': [{'role': m.role, 'content': m.content} for m in rows]}
 
     @app.post('/api/workshop-dialogs/{cid}/messages', status_code=201)
     async def send_message(cid: str, payload: MessageInput, request: Request):
         same_origin(request)
         async with db.sessions() as session:
-            user, dialog, link, master, participant = await dialog_access(session, request, cid)
-            if not participant:
+            viewer, (dialog, link, master, login, account_login) = await dialog_access(session, request, cid)
+            if not can_reply(viewer, dialog, link):
                 raise HTTPException(403, 'Отправлять сообщения могут только участники диалога')
             text = payload.message.strip()
             if not text:
                 raise HTTPException(422, 'Введите сообщение')
-            role: Literal['user', 'master'] = 'user' if user.id == dialog.user_id else 'master'
+            role: Literal['user', 'master'] = 'user' if viewer.id == dialog.user_id else 'master'
             session.add(Message(conversation_id=cid, role=role, content=text))
             link.updated_at = time.time()
             await session.commit()
