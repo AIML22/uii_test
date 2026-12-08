@@ -1,5 +1,6 @@
 (() => {
   const get = id => document.getElementById(id);
+  const viewerRole = get('workshop-controls').dataset.role;
   const inbox = get('workshop-inbox');
   const filter = get('workshop-filter');
   const status = get('workshop-status');
@@ -50,19 +51,26 @@
     if ([...select.options].some(option => option.value === old)) select.value = old;
   }
 
+  async function loadRecipients() {
+    const choices = await request('/api/workshop-recipients');
+    for (const [select, options, baseCount] of [[recipient, choices.start, 1], [filter, choices.filter, 2]]) {
+      if (!select) continue;
+      const previous = select.value;
+      select.options.length = baseCount;
+      for (const {name, value} of options) select.add(new Option(name, value));
+      if ([...select.options].some(option => option.value === previous)) select.value = previous;
+    }
+  }
+
   async function loadMasters() {
     masters = await request('/api/masters');
-    const active = masters.filter(master => master.active);
-    setOptions(recipient, active, 1);
-    setOptions(filter, masters, directory ? 2 : 1);
-    setOptions(masterSelect, active, 1);
+    setOptions(masterSelect, masters.filter(master => master.active), 1);
   }
 
   function clearThread() {
     ++threadVersion;
     activeId = null;
     get('workshop-thread-title').textContent = '';
-    get('workshop-assignment').hidden = true;
     get('workshop-transcript').replaceChildren();
     composer.hidden = true;
   }
@@ -73,14 +81,14 @@
     if (version !== threadVersion) return;
     if (activeId !== id) get('workshop-message').value = '';
     activeId = id;
-    get('workshop-thread-title').textContent = thread.master_name;
-    get('workshop-assignment').hidden = !thread.is_master || thread.assigned;
+    get('workshop-thread-title').textContent = viewerRole === 'master' && thread.master_name !== 'LLM'
+      ? thread.client : thread.master_name;
     const fragment = document.createDocumentFragment();
     for (const message of thread.messages) {
       const entry = document.createElement('div');
       entry.className = 'message ' + (message.role === 'user' ? 'user' : 'assistant');
       const at = document.createElement('span');
-      at.textContent = message.role === 'user' ? t('Клиент') : thread.master_name;
+      at.textContent = message.role === 'user' ? thread.client : thread.master_name;
       const text = document.createElement('p');
       text.textContent = message.content;
       entry.append(at, text);
@@ -121,12 +129,12 @@
   get('open-workshop-inbox').addEventListener('click', () => {
     inbox.showModal();
     run(status, async () => {
-      await loadMasters();
+      await loadRecipients();
       await navigateThreads();
     });
   });
   get('refresh-workshop-inbox').addEventListener('click', event => run(status, async () => {
-    await loadMasters();
+    await loadRecipients();
     await loadThreads();
     if (activeId) await showThread(activeId);
   }, event.currentTarget));
@@ -136,14 +144,16 @@
   get('new-workshop-dialog')?.addEventListener('submit', event => {
     event.preventDefault();
     run(get('workshop-start-status'), async () => {
-      const masterId = recipient.value ? Number(recipient.value) : null;
-      const result = await request('/api/workshop-dialogs', 'POST', {master_id: masterId});
-      if (masterId === null) {
+      const choice = recipient.value;
+      const payload = choice.startsWith('user-') ? {master_user_id: Number(choice.slice(5))}
+        : {master_id: choice ? Number(choice) : null};
+      const result = await request('/api/workshop-dialogs', 'POST', payload);
+      if (!choice) {
         location.reload();
         return;
       }
       inbox.showModal();
-      filter.value = String(masterId);
+      filter.value = choice;
       offset = 0;
       clearThread();
       await run(status, async () => {
@@ -173,7 +183,9 @@
       const master = masters.find(entry => String(entry.id) === masterSelect.value);
       get('master-name').value = master?.stored_name || '';
       get('master-info').value = master?.info || '';
-      get('master-login').value = master?.account_login || '';
+      const fallback = master && [1, 2].includes(master.id);
+      get('master-login').disabled = Boolean(fallback);
+      get('master-login').value = fallback ? '' : master?.account_login || '';
       get('master-tag').textContent = master?.tag || '';
       get('remove-master').hidden = !master;
     }
@@ -210,5 +222,5 @@
     });
   }
 
-  run(get('workshop-start-status'), loadMasters);
+  run(get('workshop-start-status'), loadRecipients);
 })();

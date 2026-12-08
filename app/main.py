@@ -382,7 +382,7 @@ def create_app(settings: Settings | None = None, llm=None):
             'default_password': settings.user_password if settings.demo_mode else '',
             'password_min_length': 8 if settings.demo_mode else 12, 'questions': questions,
             'can_manage_llm': bool(user and user.role in {'admin', 'auditor'}),
-            'can_use_workshop_dialogs': bool(user), 'can_manage_masters': bool(user and user.role == 'admin'),
+            'can_use_workshop_dialogs': bool(user), 'workshop_role': user.role if user else '', 'can_manage_masters': bool(user and user.role == 'admin'),
             'can_start_workshop_dialogs': bool(user and user.id)})
         response.set_cookie('conversation', cid, httponly=True, samesite='strict', max_age=604800, secure=settings.cookie_secure)
         if request.cookies.get('auth_session') and not user:
