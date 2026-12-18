@@ -1,0 +1,16 @@
+.env*
+!.env.example
+.venv/
+venv/
+__pycache__/
+*.pyc
+data/
+*.log
+*.mp4
+*.webm
+*.wav
+*.mp3
+*.m4a
+*.bin
+*.onnx
+.cache/
