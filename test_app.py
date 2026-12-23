@@ -125,3 +125,14 @@ class Meetings(unittest.TestCase):
         self.assertIn("RuntimeError: VAD failed", details)
         self.assertIn("Traceback", details)
         self.assertNotIn("sensitive", app.diagnostic(ValueError("sensitive"), "sensitive"))
+
+    def test_whisper_decoder(self):
+        from faster_whisper.audio import decode_audio
+
+        for ext in ("mp4", "webm"):
+            with self.subTest(ext=ext):
+                clip(self.root, ext)
+                audio = pipeline.extract(self.root / ("test." + ext))
+                samples = decode_audio(str(audio), sampling_rate=16000)
+                self.assertGreater(len(samples), 0)
+                self.assertTrue(samples.any())

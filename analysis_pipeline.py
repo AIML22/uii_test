@@ -74,8 +74,11 @@ def transcribe(audio):
     try:
         segments, _ = recognizer().transcribe(str(audio), vad_filter=True, beam_size=5)
         text = " ".join(s.text.strip() for s in segments if s.text.strip())
-    except Exception:
-        raise Problem("Не удалось запустить распознавание. Проверьте доступ к Hugging Face и свободную память.")
+    except Exception as exc:
+        if isinstance(exc, TypeError) and "metadata_errors" in str(exc):
+            raise Problem("Несовместимая версия PyAV. Выполните uv pip install -r requirements.txt "
+                          "в каталоге проекта и перезапустите приложение.") from exc
+        raise Problem("Не удалось распознать речь. Откройте «ПОДРОБНЕЕ» для диагностики.") from exc
     if not text:
         raise Problem(SILENCE)
     return text
