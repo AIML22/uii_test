@@ -14,3 +14,4 @@ data/
 *.bin
 *.onnx
 .cache/
+/config.json*

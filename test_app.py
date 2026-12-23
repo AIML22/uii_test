@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import settings
 import app
 import analysis_pipeline as pipeline
 
@@ -25,6 +26,8 @@ class Meetings(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
         self.enterContext(patch.object(app, "DATA", self.root / "data"))
+        self.enterContext(patch.object(settings, "CONFIG", self.root / "config.json"))
+        self.enterContext(patch.object(settings, "settings", settings.DEFAULTS.copy()))
         self.client = app.app.test_client()
 
     def post(self, content, name="video.mp4"):
@@ -58,7 +61,7 @@ class Meetings(unittest.TestCase):
             self.post(clip(self.root))
             self.post(clip(self.root, "webm"), "other.webm")
             self.assertFalse(speech.call_args.args[0].exists())
-            model.assert_called_with("Погода")
+            model.assert_called_with("Погода", settings.DEFAULTS, "")
         rows = self.rows()
         self.assertEqual([r["status"] for r in rows], ["error", "ready", "ready"])
         self.assertNotIn("notes", rows[0])
@@ -76,13 +79,49 @@ class Meetings(unittest.TestCase):
         with patch("analysis_pipeline.recognizer") as model:
             model.return_value.transcribe.return_value = ([], None)
             self.assertRaises(pipeline.Problem, pipeline.transcribe, "audio")
-        with patch.dict("os.environ", {"OPENAI_API_KEY": ""}):
-            self.assertRaisesRegex(pipeline.Problem, "ключ", pipeline.summarize, "текст")
-        with patch.dict("os.environ", {"OPENAI_API_KEY": "test"}), patch(
+        with patch.dict("os.environ", {"OPENAI_API_KEY": "ignored"}):
+            self.assertRaisesRegex(pipeline.Problem, "ключ", pipeline.summarize, "текст", settings.DEFAULTS)
+        with patch(
             "analysis_pipeline.requests.post") as post:
+            post.return_value.is_redirect = False
             for reason, body in [("length", {}), ("stop", {}), ("stop", dict(
                     overview=" ", decisions=[], tasks=[], questions=[]))]:
                 post.return_value.json.return_value = {"choices": [
                     {"finish_reason": reason, "message": {"content": json.dumps(body)}}]}
-                self.assertRaises(pipeline.Problem, pipeline.summarize, "текст")
-            self.assertRaisesRegex(pipeline.Problem, "байт", pipeline.summarize, "я"*60000)
+                self.assertRaises(pipeline.Problem, pipeline.summarize, "текст", settings.DEFAULTS, "test")
+            self.assertRaisesRegex(pipeline.Problem, "байт", pipeline.summarize, "я"*60000, settings.DEFAULTS, "test")
+
+    def test_settings(self):
+        sid = "a"*32
+        self.addCleanup(settings.forget, sid)
+        headers = {"X-Tab": sid}
+        prefs = {"api_url": "https://example.org/v1", "model": "custom"}
+        key = "secret-test-928"
+        self.assertEqual(settings.load(), settings.DEFAULTS)
+        for url in ("https://host/?key=x", "https://user:pass@host", "http://example.org"):
+            self.assertEqual(self.client.post("/settings", headers=headers,
+                json=dict(prefs, api_url=url, key=key)).status_code, 400)
+        result = self.client.post("/settings", headers=headers, json=dict(prefs, key=key))
+        self.assertTrue(result.json["configured"])
+        self.assertNotIn(key, result.text)
+        self.assertEqual(json.loads(settings.CONFIG.read_text()), prefs)
+        self.assertEqual(settings.load(), prefs)
+        self.assertEqual(settings.credentials("b"*32), (prefs, ""))
+        self.assertEqual(settings.credentials(sid), (prefs, key))
+        with patch("analysis_pipeline.requests.post") as post:
+            post.return_value.is_redirect = False
+            post.return_value.json.return_value = {}
+            self.assertRaises(pipeline.Problem, pipeline.summarize, "text", prefs, key)
+            self.assertEqual(post.call_args.args[0], prefs["api_url"] + "/chat/completions")
+            self.assertEqual(post.call_args.kwargs["json"]["model"], "custom")
+            self.assertEqual(post.call_args.kwargs["headers"]["Authorization"], "Bearer "+key)
+        self.client.delete("/settings", headers=headers)
+        self.assertEqual(settings.credentials(sid), (prefs, ""))
+
+    def test_trace(self):
+        with patch("analysis_pipeline.recognizer", side_effect=RuntimeError("VAD failed")):
+            self.post(clip(self.root))
+        details = self.rows()[0]["details"]
+        self.assertIn("RuntimeError: VAD failed", details)
+        self.assertIn("Traceback", details)
+        self.assertNotIn("sensitive", app.diagnostic(ValueError("sensitive"), "sensitive"))

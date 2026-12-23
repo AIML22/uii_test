@@ -24,3 +24,19 @@ summary{cursor:pointer;color:#393ea7;font-weight:600}
 h4{margin:18px 0 4px}
 ul{margin:0;padding-left:22px}
 @media(max-width:520px){article span{display:table;float:none;margin-left:0}article{padding:16px}}
+.tools{position:relative;margin-left:auto}
+.tools button,#cancel{background:#eeefff;color:#393ea7;margin:0;padding:8px 14px}
+.tools button:hover,#cancel:hover{background:#dde0ff}
+#gear{font:26px/1 system-ui}
+#menu{position:absolute;right:0;top:110%;white-space:nowrap;background:white;box-shadow:0 6px 22px #14255024;padding:6px;border-radius:12px}
+dialog{border:0;border-radius:18px;padding:26px;color:inherit;width:min(440px,94vw)}
+dialog::backdrop{background:#14255070}
+dialog h2{margin:0}
+dialog label{display:block;margin:14px 0;font-weight:600}
+dialog input{display:block;width:100%;margin-top:5px;border:1px solid #b6bbe7;border-radius:8px;font:inherit;padding:9px}
+dialog p,#connection{font-size:14px}
+#connection{display:block;margin-top:12px;overflow-wrap:anywhere}
+#failure{color:#a32424;margin-bottom:12px}
+.debug{white-space:pre-wrap;overflow-wrap:anywhere;max-height:340px;overflow:auto;background:#f5f6fa;padding:12px;font-size:13px}
+.more{background:#eeefff;color:#393ea7;font-size:13px;margin:0;padding:8px 14px}
+.more:hover{background:#dde0ff}

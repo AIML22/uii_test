@@ -5,14 +5,30 @@
 <title>Конспекты встреч</title>
 <link rel="stylesheet" href="/static/style.css">
 <main>
-<header><span class="mark" aria-hidden="true">▂▅▇▃▆</span> Анализатор видеовстреч</header>
+<header><span class="mark" aria-hidden="true">▂▅▇▃▆</span> Анализатор видеовстреч
+<div class="tools">
+<button id="gear" aria-label="Настройки" aria-expanded="false" aria-controls="menu">⚙</button>
+<div id="menu" hidden><button id="api">AI API</button></div>
+</div></header>
+<dialog id="settings" aria-labelledby="title">
+<form id="prefs" autocomplete="off">
+<h2 id="title">AI API</h2>
+<label>Базовый URL API<input required type="url" id="url"></label>
+<label>Модель конспекта<input required id="model" maxlength="200"></label>
+<label>API-KEY<input id="secret" type="password" autocomplete="off"></label>
+<p>Ключ действует только в этой вкладке до перезагрузки. Сохранение с пустым полем удалит ключ.</p>
+<div id="failure" role="alert"></div>
+<button type="submit">Сохранить</button>
+<button type="button" id="cancel">Отмена</button>
+</form></dialog>
+<small id="connection"></small>
 <h1>Конспекты встреч</h1>
 <p>Загрузите запись из Zoom или Яндекс Телемоста. Анализ начнётся автоматически.</p>
 <input hidden type="file" id="file" accept=".mp4,.webm">
 <section class="panel">
 <button id="choose" disabled>↑　Выбрать запись</button>
 <div>WebM или MP4 · до 1 ГиБ · до 60 минут</div>
-<small>Звук обрабатывается на компьютере. Текст встречи отправляется в OpenAI.</small>
+<small>Звук обрабатывается на компьютере. Текст встречи отправляется в выбранный AI API.</small>
 </section>
 <div role="alert" id="warning"></div>
 <h2>История встреч</h2>

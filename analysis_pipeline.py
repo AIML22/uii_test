@@ -1,5 +1,4 @@
 import json
-import os
 import subprocess
 import wave
 from array import array
@@ -113,26 +112,33 @@ def validate(value):
     return value
 
 
-def summarize(text):
-    key = os.getenv("OPENAI_API_KEY", "").strip()
+def summarize(text, prefs, key=""):
     if not key:
-        raise Problem("Для создания конспекта нужен API-ключ. Настройте его по инструкции в README.")
+        raise Problem("Для создания конспекта нужен API-ключ. Введите его через ⚙ → AI API.")
     if len(text.encode()) > 110000:
         raise Problem("Расшифровка превышает 110 000 байт. Выберите более короткую запись.")
     try:
         response = requests.post(
-            "https://api.openai.com/v1/chat/completions",
+            prefs["api_url"] + "/chat/completions", allow_redirects=False,
             headers={"Authorization": "Bearer " + key}, timeout=(10, 180),
-            json={"model": "gpt-4.1-mini", "store": False, "max_completion_tokens": 8000,
+            json={"model": prefs["model"], "store": False, "max_completion_tokens": 8000,
                   "messages": [{"role": "system", "content": PROMPT},
                                {"role": "user", "content": text}],
                   "response_format": {"type": "json_schema", "json_schema": {
                       "name": "minutes", "strict": True, "schema": SCHEMA}}},
         )
         response.raise_for_status()
+        if response.is_redirect:
+            raise Problem("API перенаправляет запрос. Проверьте адрес в AI API.")
         choice = response.json()["choices"][0]
         if choice["finish_reason"] != "stop":
             raise Problem(SERVICE)
-        return validate(json.loads(choice["message"]["content"]))
+        content = choice["message"]["content"]
+        if not isinstance(content, str) or key in content:
+            raise Problem(SERVICE)
+        notes = validate(json.loads(content))
+        if any(key in item for field in KEYS for item in (notes[field] if field != "overview" else [notes[field]])):
+            raise Problem(SERVICE)
+        return notes
     except (requests.RequestException, KeyError, ValueError, TypeError, IndexError):
         raise Problem(SERVICE)

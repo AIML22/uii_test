@@ -1,3 +1,74 @@
+const byId = id => document.getElementById(id)
+const tabHeaders = {'X-Tab':crypto.randomUUID().replaceAll('-', '')}
+const dialog = byId('settings'), menu = byId('menu'), gear = byId('gear')
+const connection = byId('connection'), secret = byId('secret')
+function details(parent, text) {
+  const button = add(parent,'button','ПОДРОБНЕЕ','more')
+  button.type = 'button'
+  const trace = add(parent,'pre',text || 'Диагностика отсутствует. Повторите загрузку.', 'debug')
+  trace.hidden = true
+  button.setAttribute('aria-expanded','false')
+  button.onclick = () => {
+    trace.hidden = !trace.hidden
+    button.setAttribute('aria-expanded',String(!trace.hidden))
+  }
+}
+function toggleMenu(show) {
+  menu.hidden = !show
+  gear.setAttribute('aria-expanded',String(show))
+}
+gear.onclick = () => toggleMenu(menu.hidden)
+document.addEventListener('click', e => {
+  if (!e.target.closest('.tools')) toggleMenu(false)
+})
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape') toggleMenu(false)
+})
+async function settings(open=false, options={}) {
+  const failure = byId('failure')
+  failure.replaceChildren()
+  try {
+    const response = await fetch('/settings',{headers:{...tabHeaders,'Content-Type':'application/json'},...options})
+    const data = await response.json()
+    if (!response.ok) {
+      failure.textContent = data.error
+      details(failure,data.details || response.status + ' ' + data.error)
+      return
+    }
+    connection.textContent = data.configured ? 'Ключ введён · ' + data.api_url + ' · ' + data.model :
+      'Введите API-KEY через ⚙ → AI API'
+    if (open) {
+      byId('url').value = data.api_url
+      byId('model').value = data.model
+      dialog.showModal()
+    } else if (options.method) dialog.close()
+  } catch (err) {
+    const target = dialog.open ? failure : connection
+    target.textContent = 'Не удалось получить настройки.'
+    details(target,err.stack)
+  }
+}
+byId('api').onclick = () => { toggleMenu(false); settings(true) }
+byId('cancel').onclick = () => dialog.close()
+dialog.onclose = () => { secret.value = '' }
+byId('prefs').onsubmit = event => {
+  event.preventDefault()
+  settings(false,{method:'POST',body:JSON.stringify({
+    api_url:byId('url').value,model:byId('model').value,key:secret.value.trim()
+  })})
+  secret.value = ''
+}
+window.addEventListener('pagehide', () => {
+  secret.value = ''
+  fetch('/settings',{method:'DELETE',headers:tabHeaders,keepalive:true}).catch(()=>{})
+})
+window.addEventListener('pageshow', () => settings())
+setInterval(async () => {
+  try {
+    const result = await fetch('/settings',{method:'PATCH',headers:tabHeaders})
+    if (!(await result.json()).configured) connection.textContent = 'Введите API-KEY через ⚙ → AI API'
+  } catch { /* The history poll reports network failures. */ }
+},60000)
 const file = document.querySelector('#file'), choose = document.querySelector('#choose')
 const historyBox = document.querySelector('#history'), warning = document.querySelector('#warning')
 const states = {processing:'Обрабатывается', ready:'Готово', error:'Ошибка'}
@@ -7,7 +78,7 @@ const sections = [
   ['tasks','Задачи','Задач не зафиксировано'],
   ['questions','Открытые вопросы','Открытых вопросов не осталось']
 ]
-let busy = false, pending, message = '', sequence = 0
+let debugInfo, busy = false, pending, message = '', sequence = 0
 function add(parent, tag, text = '', cls = '') {
   const el = document.createElement(tag)
   el.textContent = text
@@ -28,6 +99,7 @@ function card(row, previous) {
   add(el,'time',new Date(row.date).toLocaleString('ru-RU'))
   if (row.status === 'error') {
     add(el,'p',row.error)
+    details(el,row.details)
     retry(el)
   }
   if (row.status === 'ready') {
@@ -60,8 +132,13 @@ async function refresh() {
   try {
     const data = await (await fetch('/meetings')).json()
     if (n !== sequence) return
-    warning.textContent = message || data.warning
-    if (message) retry(warning)
+    const notice = message || data.warning
+    if (warning.dataset.notice !== notice) {
+      warning.dataset.notice = notice
+      warning.textContent = notice
+      if (notice) details(warning,debugInfo || data.details)
+      if (message) retry(warning)
+    }
     const ids = new Set(data.rows.map(r => 'm'+r.id))
     for (const el of [...historyBox.children]) if (!ids.has(el.id)) el.remove()
     if (!ids.size) add(historyBox,'p','Здесь появятся обработанные встречи')
@@ -73,8 +150,12 @@ async function refresh() {
       else historyBox.insertBefore(el,historyBox.children[i] || null)
     })
     disable(busy || data.busy)
-  } catch {
-    warning.textContent = 'Нет связи с приложением. Проверьте запуск сервера.'
+  } catch (err) {
+    if (warning.dataset.notice !== 'offline') {
+      warning.dataset.notice = 'offline'
+      warning.textContent = 'Нет связи с приложением. Проверьте запуск сервера.'
+      details(warning,err.stack)
+    }
     disable(busy)
   }
 }
@@ -88,10 +169,12 @@ file.onchange = async () => {
   message = ''
   disable(true)
   try {
-    const result = await (await fetch('/meetings',{method:'POST',headers:{'X-Meeting':'1'},body:form})).json()
+    const result = await (await fetch('/meetings',{method:'POST',headers:{...tabHeaders,'X-Meeting':'1'},body:form})).json()
     pending = result.id
+    debugInfo = result.details || result.error
     message = result.error || ''
-  } catch {
+  } catch (err) {
+    debugInfo = err.stack
     message = 'Соединение прервано. Проверьте историю перед повторной загрузкой.'
   } finally {
     busy = false
