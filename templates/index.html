@@ -22,17 +22,30 @@
 <button type="button" id="cancel">Отмена</button>
 </form></dialog>
 <small id="connection"></small>
+<div class="layout">
+<nav aria-label="Источник записи">
+<button id="local" aria-pressed="true">Загрузка с локального диска</button>
+<button id="remote" aria-pressed="false">Загрузка из облака</button>
+</nav>
+<div class="content">
 <h1>Конспекты встреч</h1>
 <p>Загрузите запись из Zoom или Яндекс Телемоста. Анализ начнётся автоматически.</p>
 <input hidden type="file" id="file" accept=".mp4,.webm">
 <section class="panel">
-<button id="choose" disabled>↑　Выбрать запись</button>
+<button id="choose" disabled>Загрузить запись</button>
+<form id="cloud" hidden autocomplete="off">
+<label for="link">Ссылка на запись</label>
+<input type="url" id="link" placeholder="https://…" maxlength="16384" required spellcheck="false">
+<p>Google Диск, Яндекс Диск или прямая HTTPS-ссылка на видео. Нужен доступ без входа.</p>
+<p>Вставьте ссылку для автоматического запуска. При ручном вводе нажмите Enter.</p>
+<strong id="progress" role="status"></strong>
+</form>
 <div>WebM или MP4 · до 1 ГиБ · до 60 минут</div>
 <small>Звук обрабатывается на компьютере. Текст встречи отправляется в выбранный AI API.</small>
 </section>
 <div role="alert" id="warning"></div>
 <h2>История встреч</h2>
 <div id="history" aria-live="polite"></div>
-</main>
+</div></div></main>
 <script src="/static/app.js"></script>
 </html>

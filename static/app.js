@@ -86,9 +86,22 @@ function add(parent, tag, text = '', cls = '') {
   parent.append(el)
   return el
 }
-function retry(parent) {
+const cloud = byId('cloud'), link = byId('link')
+function selectSource(remote) {
+  cloud.hidden = !remote
+  choose.hidden = remote
+  byId('local').setAttribute('aria-pressed', String(!remote))
+  byId('remote').setAttribute('aria-pressed', String(remote))
+  if (remote) link.focus()
+}
+byId('local').onclick = () => selectSource(false)
+byId('remote').onclick = () => selectSource(true)
+function retry(parent, remote = !cloud.hidden) {
   const button = add(parent,'button','Загрузить повторно','retry')
-  button.onclick = () => file.click()
+  button.onclick = () => {
+    selectSource(remote)
+    if (!remote) file.click()
+  }
 }
 function card(row, previous) {
   const el = document.createElement('article')
@@ -100,7 +113,7 @@ function card(row, previous) {
   if (row.status === 'error') {
     add(el,'p',row.error)
     details(el,row.details)
-    retry(el)
+    retry(el,row.source === 'cloud')
   }
   if (row.status === 'ready') {
     const notes = add(el,'details')
@@ -123,8 +136,9 @@ function card(row, previous) {
   return el
 }
 function disable(on) {
-  file.disabled = choose.disabled = on
-  choose.textContent = on ? 'Обрабатывается' : '↑　Выбрать запись'
+  link.disabled = file.disabled = choose.disabled = on
+  byId('progress').textContent = on ? 'Обрабатывается' : ''
+  choose.textContent = on ? 'Обрабатывается' : 'Загрузить запись'
   document.querySelectorAll('.retry').forEach(b => b.disabled = on)
 }
 async function refresh() {
@@ -144,7 +158,7 @@ async function refresh() {
     if (!ids.size) add(historyBox,'p','Здесь появятся обработанные встречи')
     data.rows.forEach((row,i) => {
       const old = document.getElementById('m'+row.id)
-      if (old?.dataset.status === row.status) return
+      if (old?.dataset.status === row.status && old.querySelector('h3').textContent === row.name) return
       const el = card(row,old?.dataset.status)
       if (old) old.replaceWith(el)
       else historyBox.insertBefore(el,historyBox.children[i] || null)
@@ -165,11 +179,27 @@ file.onchange = async () => {
   const form = new FormData()
   form.append('video',file.files[0])
   file.value = ''
+  submitMeeting(form)
+}
+cloud.onsubmit = event => {
+  event.preventDefault()
+  if (busy || link.disabled || !link.value.trim()) return
+  const url = link.value.trim()
+  link.value = ''
+  submitMeeting(JSON.stringify({url}), {'Content-Type':'application/json'})
+}
+link.oninput = event => {
+  if (event.inputType === 'insertFromPaste' && link.value.trim()) cloud.requestSubmit()
+}
+link.onchange = () => {
+  if (link.value.trim() && link.validity.valid && !cloud.hidden) cloud.requestSubmit()
+}
+async function submitMeeting(form, headers = {}) {
   busy = true
   message = ''
   disable(true)
   try {
-    const result = await (await fetch('/meetings',{method:'POST',headers:{...tabHeaders,'X-Meeting':'1'},body:form})).json()
+    const result = await (await fetch('/meetings',{method:'POST',headers:{...tabHeaders,...headers,'X-Meeting':'1'},body:form})).json()
     pending = result.id
     debugInfo = result.details || result.error
     message = result.error || ''

@@ -2,7 +2,6 @@ import json
 import re
 import traceback
 import sys
-import settings
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
@@ -12,14 +11,15 @@ from uuid import uuid4
 from flask import Flask, render_template, request
 from werkzeug.exceptions import RequestEntityTooLarge
 
+import settings
+from cloud import download, LIMIT, SIZE
 from analysis_pipeline import FORMAT, Problem, extract, summarize, transcribe
 
 app = Flask(__name__)
-LIMIT = 1024**3
 app.config.update(MAX_CONTENT_LENGTH=LIMIT + 65536, TRUSTED_HOSTS=["localhost", "127.0.0.1"])
 DATA = Path(__file__).resolve().parent / "data"
 DISK = "Не удалось сохранить результат. Проверьте свободное место и права на каталог данных."
-SIZE = "Файл больше 1 ГиБ. Выберите меньшую запись."
+
 gate = threading.Lock()
 current = None
 
@@ -116,21 +116,31 @@ def upload():
         row = {"id": uuid4().hex, "name": "Запись", "date": datetime.now(timezone.utc).isoformat(),
                "status": "processing"}
         try:
-            files = [f for _, f in request.files.items(multi=True)]
-            if len(files) != 1:
-                raise Problem("Выберите один файл.")
-            file = files[0]
-            row["name"] = (file.filename or "Запись").replace("\\", "/").split("/")[-1]
-            current = row.copy()
-            ext = Path(row["name"]).suffix.lower()
-            if ext not in (".mp4", ".webm"):
-                raise Problem(FORMAT)
             with TemporaryDirectory(prefix="meeting-") as directory:
-                video = Path(directory) / ("input" + ext)
-                file.save(video)
-                file.close()
-                if video.stat().st_size > LIMIT:
-                    raise Problem(SIZE)
+                if request.is_json:
+                    stage = "Загрузка из облака"
+                    row.update(source="cloud", name="Запись из облака")
+                    current = row.copy()
+                    request.max_content_length = 32768
+                    payload = request.get_json(silent=True)
+                    url = payload.get("url") if isinstance(payload, dict) else None
+                    video, row["name"] = download(url, Path(directory))
+                    current = row.copy()
+                else:
+                    files = [f for _, f in request.files.items(multi=True)]
+                    if len(files) != 1:
+                        raise Problem("Выберите один файл.")
+                    file = files[0]
+                    row["name"] = (file.filename or "Запись").replace("\\", "/").split("/")[-1]
+                    current = row.copy()
+                    ext = Path(row["name"]).suffix.lower()
+                    if ext not in (".mp4", ".webm"):
+                        raise Problem(FORMAT)
+                    video = Path(directory) / ("input" + ext)
+                    file.save(video)
+                    file.close()
+                    if video.stat().st_size > LIMIT:
+                        raise Problem(SIZE)
                 stage = "Извлечение аудио"
                 audio = extract(video)
                 stage = "Распознавание речи"
@@ -147,7 +157,9 @@ def upload():
                 error = SIZE
             elif isinstance(exc, OSError):
                 error = DISK
-            row.update(status="error", error=error, details=diagnostic(exc, key, stage))
+            info = (f"{stage} · {type(exc).__name__} · {error}"
+                    if stage == "Загрузка из облака" else diagnostic(exc, key, stage))
+            row.update(status="error", error=error, details=info)
         try:
             save(row)
         except OSError as exc:
