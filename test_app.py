@@ -131,8 +131,10 @@ class Meetings(unittest.TestCase):
 
         for ext in ("mp4", "webm"):
             with self.subTest(ext=ext):
-                clip(self.root, ext)
-                audio = pipeline.extract(self.root / ("test." + ext))
+                folder = self.root / ext
+                folder.mkdir()
+                clip(folder, ext)
+                audio = pipeline.extract(folder / ("test." + ext))
                 samples = decode_audio(str(audio), sampling_rate=16000)
                 self.assertGreater(len(samples), 0)
                 self.assertTrue(samples.any())
